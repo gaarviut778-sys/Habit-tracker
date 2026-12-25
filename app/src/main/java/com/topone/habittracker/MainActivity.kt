@@ -138,7 +138,7 @@ class MainActivity : Activity() {
 
             val box = CheckBox(this).apply {
                 isChecked = done
-                text = text
+                setText(text)
                 textSize = 16f
                 setTextColor(if (done) Color.parseColor("#6B7280") else Color.WHITE)
                 if (done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
