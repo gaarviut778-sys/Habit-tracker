@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
@@ -19,10 +21,26 @@ import java.util.Locale
 
 class MainActivity : Activity() {
 
-    private val tasks = ArrayList<Pair<String, Boolean>>()
+    private data class Task(val text: String, val done: Boolean, val color: Int)
+
+    private val palette = intArrayOf(
+        Color.parseColor("#E5484D"),
+        Color.parseColor("#F76B15"),
+        Color.parseColor("#F5D90A"),
+        Color.parseColor("#46A758"),
+        Color.parseColor("#00A2C7"),
+        Color.parseColor("#4C6EF5"),
+        Color.parseColor("#8E4EC6"),
+        Color.parseColor("#E93D82")
+    )
+
+    private val tasks = ArrayList<Task>()
+    private var selectedColor = 5
+
     private lateinit var inputField: EditText
     private lateinit var taskList: LinearLayout
     private lateinit var counter: TextView
+    private lateinit var paletteRow: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,8 +52,12 @@ class MainActivity : Activity() {
         val prefs = getSharedPreferences("tracker", Context.MODE_PRIVATE)
         val saved = prefs.getString(todayKey(), "") ?: ""
         for (line in saved.split("\n")) {
-            if (line.length > 2) {
-                tasks.add(Pair(line.substring(2), line[0] == '1'))
+            if (line.isEmpty()) continue
+            val parts = line.split("|", limit = 3)
+            if (parts.size == 3) {
+                tasks.add(Task(parts[2], parts[0] == "1", parts[1].toIntOrNull() ?: 5))
+            } else if (parts.size == 2) {
+                tasks.add(Task(parts[1], parts[0] == "1", 5))
             }
         }
     }
@@ -63,7 +85,7 @@ class MainActivity : Activity() {
         counter = TextView(this).apply {
             textSize = 14f
             setTextColor(Color.parseColor("#8A8F98"))
-            setPadding(0, dp(4), 0, dp(16))
+            setPadding(0, dp(4), 0, dp(12))
         }
         root.addView(counter)
 
@@ -86,19 +108,31 @@ class MainActivity : Activity() {
             val text = inputField.text.toString().trim()
                 .replace("|", " ").replace("\n", " ")
             if (text.isNotEmpty()) {
-                tasks.add(Pair(text, false))
+                tasks.add(Task(text, false, selectedColor))
                 inputField.setText("")
                 saveAndRefresh()
             }
         }
         root.addView(addButton, marginParams(dp(10)))
 
+        val paletteTitle = TextView(this).apply {
+            text = "Цвет задачи"
+            textSize = 14f
+            setTextColor(Color.parseColor("#8A8F98"))
+            setPadding(0, dp(12), 0, dp(6))
+        }
+        root.addView(paletteTitle)
+
+        paletteRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        root.addView(paletteRow, marginParams(dp(6)))
+        buildPalette()
+
         val listTitle = TextView(this).apply {
             text = "Задачи на сегодня"
             textSize = 18f
             setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(20), 0, dp(4))
+            setPadding(0, dp(16), 0, dp(4))
         }
         root.addView(listTitle)
 
@@ -121,30 +155,54 @@ class MainActivity : Activity() {
         refreshTasks()
     }
 
+    private fun buildPalette() {
+        paletteRow.removeAllViews()
+        for (i in palette.indices) {
+            val dot = TextView(this).apply {
+                text = if (i == selectedColor) "✓" else ""
+                gravity = Gravity.CENTER
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(palette[i])
+            }
+            dot.layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                rightMargin = dp(6)
+            }
+            dot.setOnClickListener {
+                selectedColor = i
+                buildPalette()
+            }
+            paletteRow.addView(dot)
+        }
+    }
+
     private fun refreshTasks() {
         taskList.removeAllViews()
         var doneCount = 0
         for ((index, task) in tasks.withIndex()) {
-            val text = task.first
-            val done = task.second
-            if (done) doneCount++
+            if (task.done) doneCount++
 
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundColor(Color.parseColor("#1C1F26"))
-                setPadding(dp(14), dp(12), dp(8), dp(12))
             }
             row.layoutParams = marginParams(dp(8))
 
+            val stripe = View(this)
+            stripe.setBackgroundColor(palette[task.color])
+            stripe.layoutParams = LinearLayout.LayoutParams(dp(5), ViewGroup.LayoutParams.MATCH_PARENT)
+            row.addView(stripe)
+
             val box = CheckBox(this).apply {
-                isChecked = done
-                setText(text)
+                isChecked = task.done
+                setText(task.text)
                 textSize = 16f
-                setTextColor(if (done) Color.parseColor("#6B7280") else Color.WHITE)
-                if (done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                setTextColor(if (task.done) Color.parseColor("#6B7280") else Color.WHITE)
+                setPadding(dp(10), dp(12), dp(8), dp(12))
+                if (task.done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
             }
             box.setOnCheckedChangeListener { _, checked ->
-                tasks[index] = Pair(text, checked)
+                tasks[index] = Task(task.text, checked, task.color)
                 saveAndRefresh()
             }
             box.setOnLongClickListener {
@@ -161,8 +219,9 @@ class MainActivity : Activity() {
     private fun saveAndRefresh() {
         val prefs = getSharedPreferences("tracker", Context.MODE_PRIVATE)
         val sb = StringBuilder()
-        for ((text, done) in tasks) {
-            sb.append(if (done) "1|" else "0|").append(text).append("\n")
+        for (task in tasks) {
+            sb.append(if (task.done) "1|" else "0|").append(task.color).append("|")
+                .append(task.text).append("\n")
         }
         prefs.edit().putString(todayKey(), sb.toString()).apply()
         refreshTasks()
