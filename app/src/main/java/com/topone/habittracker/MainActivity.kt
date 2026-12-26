@@ -6,17 +6,23 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewAnimationUtils
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import java.text.SimpleDateFormat
@@ -49,6 +55,7 @@ class MainActivity : Activity() {
     private var selectedDay = ""
     private var darkTheme = true
     private var notifyEnabled = true
+    private var animate = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,7 +66,15 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-        setContentView(buildRoot())
+        updateReminder()
+        show()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1) updateReminder()
     }
 
     private fun cBg() = Color.parseColor(if (darkTheme) "#0F1115" else "#F4F6FA")
@@ -80,6 +95,50 @@ class MainActivity : Activity() {
             .putString("theme", if (darkTheme) "dark" else "light")
             .putString("notify", if (notifyEnabled) "1" else "0")
             .apply()
+    }
+
+    private fun rcolor(color: Int, radiusDp: Int): GradientDrawable {
+        val d = GradientDrawable()
+        d.setColor(color)
+        d.cornerRadius = dp(radiusDp).toFloat()
+        return d
+    }
+
+    private fun ripple(bgColor: Int, radiusDp: Int): RippleDrawable {
+        val mask = rcolor(Color.WHITE, radiusDp)
+        val color = if (darkTheme)
+            ColorStateList.valueOf(Color.parseColor("#33FFFFFF"))
+        else
+            ColorStateList.valueOf(Color.parseColor("#22000000"))
+        return RippleDrawable(color, rcolor(bgColor, radiusDp), mask)
+    }
+
+    private fun press(v: View) {
+        v.setOnTouchListener { view, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN ->
+                    view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(80).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+            }
+            false
+        }
+    }
+
+    private fun show() {
+        val v = buildRoot()
+        setContentView(v)
+        if (animate) {
+            animate = false
+            v.post {
+                val cx = v.width / 2
+                val cy = v.height / 2
+                val radius = Math.max(v.width, v.height).toFloat()
+                val reveal = ViewAnimationUtils.createCircularReveal(v, cx, cy, 0f, radius)
+                reveal.duration = 420
+                reveal.start()
+            }
+        }
     }
 
     private fun todayKey(): String =
@@ -147,7 +206,7 @@ class MainActivity : Activity() {
         return p
     }
 
-    private fun buildRoot(): android.view.View {
+    private fun buildRoot(): View {
         window.statusBarColor = cBg()
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
@@ -155,7 +214,7 @@ class MainActivity : Activity() {
         root.setPadding(dp(16), dp(12), dp(16), dp(12))
         root.addView(header())
         root.addView(tabsRow())
-        val body: android.view.View = when (tab) {
+        val body: View = when (tab) {
             0 -> todayView()
             1 -> weekView()
             2 -> monthView()
@@ -167,7 +226,7 @@ class MainActivity : Activity() {
         return root
     }
 
-    private fun header(): android.view.View {
+    private fun header(): View {
         val v = LinearLayout(this)
         v.orientation = LinearLayout.VERTICAL
         val title = TextView(this)
@@ -186,36 +245,30 @@ class MainActivity : Activity() {
         return v
     }
 
-    private fun tabsRow(): android.view.View {
+    private fun tabsRow(): View {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         for (i in tabs.indices) {
-            val b = Button(this)
-            b.text = tabs[i]
-            b.textSize = 11f
-            b.isAllCaps = false
-            b.setSingleLine(true)
-            if (i == tab) {
-                b.setBackgroundColor(cAccent())
-                b.setTextColor(Color.WHITE)
-            } else {
-                b.setBackgroundColor(cCard())
-                b.setTextColor(cSub())
-            }
-            b.setPadding(dp(4), dp(8), dp(4), dp(8))
+            val pill = TextView(this)
+            pill.text = tabs[i]
+            pill.gravity = Gravity.CENTER
+            pill.textSize = 12f
+            pill.setPadding(dp(2), dp(9), dp(2), dp(9))
+            pill.setTextColor(if (i == tab) Color.WHITE else cSub())
+            pill.background = if (i == tab) ripple(cAccent(), 20) else ripple(cCard(), 20)
             val p = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            if (i > 0) p.leftMargin = dp(4)
-            b.layoutParams = p
-            b.setOnClickListener {
-                tab = i
-                setContentView(buildRoot())
+            if (i > 0) p.leftMargin = dp(5)
+            pill.layoutParams = p
+            pill.setOnClickListener {
+                if (tab != i) { tab = i; animate = true; show() }
             }
-            row.addView(b)
+            press(pill)
+            row.addView(pill)
         }
         return row
     }
 
-    private fun todayView(): android.view.View {
+    private fun todayView(): View {
         val key = todayKey()
         val tasks = loadDay(key)
         var done = 0
@@ -235,30 +288,41 @@ class MainActivity : Activity() {
         counter.setTextColor(cSub())
         box.addView(counter)
 
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        bar.max = if (tasks.isEmpty()) 1 else tasks.size
+        bar.progress = done
+        bar.progressTintList = ColorStateList.valueOf(cAccent())
+        bar.backgroundTintList = ColorStateList.valueOf(cCard())
+        box.addView(bar, cardParams(8))
+
         val input = EditText(this)
         input.hint = "Новая задача на сегодня"
         input.setHintTextColor(cSub())
         input.setTextColor(cText())
         input.textSize = 16f
-        input.setPadding(dp(14), dp(14), dp(14), dp(14))
-        input.setBackgroundColor(cCard())
+        input.setPadding(dp(16), dp(14), dp(16), dp(14))
+        input.background = rcolor(cCard(), 14)
         box.addView(input, cardParams(8))
 
-        val add = Button(this)
+        val add = TextView(this)
         add.text = "Добавить"
-        add.isAllCaps = false
+        add.gravity = Gravity.CENTER
+        add.textSize = 15f
+        add.setTypeface(Typeface.DEFAULT_BOLD)
         add.setTextColor(Color.WHITE)
-        add.setBackgroundColor(cAccent())
+        add.background = ripple(cAccent(), 14)
+        add.setPadding(0, dp(13), 0, dp(13))
         add.setOnClickListener {
             val text = input.text.toString().trim()
                 .replace("|", " ").replace("\n", " ")
             if (text.isNotEmpty()) {
                 tasks.add(Task(text, false, selectedColor))
                 saveDay(key, tasks)
-                updateNotification()
-                setContentView(buildRoot())
+                updateReminder()
+                show()
             }
         }
+        press(add)
         box.addView(add, cardParams(10))
 
         val pt = TextView(this)
@@ -276,14 +340,15 @@ class MainActivity : Activity() {
             dot.gravity = Gravity.CENTER
             dot.textSize = 14f
             dot.setTextColor(Color.WHITE)
-            dot.setBackgroundColor(palette[i])
+            dot.background = ripple(palette[i], 12)
             val p = LinearLayout.LayoutParams(dp(34), dp(34))
             p.rightMargin = dp(5)
             dot.layoutParams = p
             dot.setOnClickListener {
                 selectedColor = i
-                setContentView(buildRoot())
+                show()
             }
+            press(dot)
             prow.addView(dot)
         }
         box.addView(prow, cardParams(2))
@@ -312,14 +377,14 @@ class MainActivity : Activity() {
         return outer
     }
 
-    private fun taskRow(key: String, tasks: ArrayList<Task>, index: Int): android.view.View {
+    private fun taskRow(key: String, tasks: ArrayList<Task>, index: Int): View {
         val t = tasks[index]
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
-        row.setBackgroundColor(cCard())
+        row.background = rcolor(cCard(), 16)
         row.layoutParams = cardParams(8)
 
-        val stripe = android.view.View(this)
+        val stripe = View(this)
         stripe.setBackgroundColor(palette[t.color])
         stripe.layoutParams = LinearLayout.LayoutParams(dp(5), ViewGroup.LayoutParams.MATCH_PARENT)
         row.addView(stripe)
@@ -334,8 +399,8 @@ class MainActivity : Activity() {
         cb.setOnCheckedChangeListener { _, checked ->
             tasks[index] = Task(t.text, checked, t.color)
             saveDay(key, tasks)
-            updateNotification()
-            setContentView(buildRoot())
+            updateReminder()
+            show()
         }
         cb.setOnLongClickListener {
             tasks.removeAt(index)
@@ -343,15 +408,15 @@ class MainActivity : Activity() {
             val bin = loadBin()
             bin.add(Pair(key, Task(t.text, false, t.color)))
             saveBin(bin)
-            updateNotification()
-            setContentView(buildRoot())
+            updateReminder()
+            show()
             true
         }
         row.addView(cb)
         return row
     }
 
-    private fun weekView(): android.view.View {
+    private fun weekView(): View {
         val scroll = ScrollView(this)
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
@@ -376,8 +441,8 @@ class MainActivity : Activity() {
             for (t in day) if (t.done) done++
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
-            row.setBackgroundColor(cCard())
-            row.setPadding(dp(12), dp(12), dp(12), dp(12))
+            row.background = rcolor(cCard(), 16)
+            row.setPadding(dp(14), dp(12), dp(14), dp(12))
             row.layoutParams = cardParams(8)
             row.gravity = Gravity.CENTER_VERTICAL
 
@@ -406,7 +471,7 @@ class MainActivity : Activity() {
         return scroll
     }
 
-    private fun monthView(): android.view.View {
+    private fun monthView(): View {
         val outer = LinearLayout(this)
         outer.orientation = LinearLayout.VERTICAL
 
@@ -415,25 +480,28 @@ class MainActivity : Activity() {
         nav.gravity = Gravity.CENTER
         nav.setPadding(0, dp(8), 0, dp(4))
 
-        val prev = Button(this)
+        val prev = TextView(this)
         prev.text = "‹"
-        prev.textSize = 18f
+        prev.gravity = Gravity.CENTER
+        prev.textSize = 20f
         prev.setTextColor(cText())
-        prev.setBackgroundColor(cCard())
-        prev.layoutParams = LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT)
+        prev.background = ripple(cCard(), 14)
+        prev.layoutParams = LinearLayout.LayoutParams(dp(48), dp(44))
         prev.setOnClickListener {
             viewMonth--
             if (viewMonth < 0) { viewMonth = 11; viewYear-- }
             selectedDay = ""
-            setContentView(buildRoot())
+            animate = true
+            show()
         }
+        press(prev)
         nav.addView(prev)
 
         val mTitle = TextView(this)
         val sdf = SimpleDateFormat("MMMM yyyy", Locale("ru"))
         val mc = Calendar.getInstance()
         mc.set(viewYear, viewMonth, 1, 12, 0, 0)
-        mTitle.text = sdf.format(mc.time).replaceFirstChar { it.uppercase(Locale("ru")) }
+        mTitle.text = sdf.format(mc.time)
         mTitle.textSize = 16f
         mTitle.setTextColor(cText())
         mTitle.setTypeface(Typeface.DEFAULT_BOLD)
@@ -441,18 +509,21 @@ class MainActivity : Activity() {
         mTitle.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         nav.addView(mTitle)
 
-        val next = Button(this)
+        val next = TextView(this)
         next.text = "›"
-        next.textSize = 18f
+        next.gravity = Gravity.CENTER
+        next.textSize = 20f
         next.setTextColor(cText())
-        next.setBackgroundColor(cCard())
-        next.layoutParams = LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT)
+        next.background = ripple(cCard(), 14)
+        next.layoutParams = LinearLayout.LayoutParams(dp(48), dp(44))
         next.setOnClickListener {
             viewMonth++
             if (viewMonth > 11) { viewMonth = 0; viewYear++ }
             selectedDay = ""
-            setContentView(buildRoot())
+            animate = true
+            show()
         }
+        press(next)
         nav.addView(next)
         outer.addView(nav)
 
@@ -472,7 +543,7 @@ class MainActivity : Activity() {
             tv.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             wrow.addView(tv)
         }
-        box.addView(wrow, cardParams(8))
+        box.addView(wrow, cardParams(10))
 
         val first = Calendar.getInstance()
         first.set(viewYear, viewMonth, 1, 12, 0, 0)
@@ -494,7 +565,6 @@ class MainActivity : Activity() {
             val cellBox = LinearLayout(this)
             cellBox.orientation = LinearLayout.VERTICAL
             cellBox.gravity = Gravity.CENTER
-            val p = LinearLayout.LayoutParams(0, dp(46), 1f)
             val dayNum = d - offset + 1
             var colored = false
             if (dayNum >= 1) {
@@ -502,29 +572,30 @@ class MainActivity : Activity() {
                 val day = loadDay(key)
                 var done = 0
                 for (t in day) if (t.done) done++
-                if (day.isNotEmpty()) {
-                    colored = true
-                    if (done == day.size) {
-                        cellBox.setBackgroundColor(Color.parseColor("#2F7A45"))
-                    } else {
-                        cellBox.setBackgroundColor(Color.parseColor("#39489C"))
-                    }
+                val bg: Int = when {
+                    selectedDay == key -> Color.parseColor("#2E4FC7")
+                    viewYear == todayY && viewMonth == todayM && dayNum == todayD -> cAccent()
+                    day.isNotEmpty() && done == day.size -> Color.parseColor("#2F7A45")
+                    day.isNotEmpty() -> Color.parseColor("#39489C")
+                    else -> 0
                 }
-                if (viewYear == todayY && viewMonth == todayM && dayNum == todayD) {
-                    cellBox.setBackgroundColor(cAccent())
+                if (bg != 0) {
+                    cellBox.background = ripple(bg, 10)
                     colored = true
                 }
                 cellBox.setOnClickListener {
                     selectedDay = key
-                    setContentView(buildRoot())
+                    show()
                 }
+                val num = TextView(this)
+                num.text = dayNum.toString()
+                num.textSize = 13f
+                num.gravity = Gravity.CENTER
+                num.setTextColor(if (colored) Color.WHITE else cText())
+                cellBox.addView(num)
             }
-            val num = TextView(this)
-            num.text = if (dayNum >= 1) "" + dayNum else ""
-            num.textSize = 13f
-            num.gravity = Gravity.CENTER
-            num.setTextColor(if (colored) Color.WHITE else cText())
-            cellBox.addView(num)
+            val p = LinearLayout.LayoutParams(0, dp(46), 1f)
+            p.setMargins(dp(1), dp(2), dp(1), dp(2))
             row!!.addView(cellBox, p)
             cell++
         }
@@ -556,8 +627,8 @@ class MainActivity : Activity() {
                 cb.textSize = 15f
                 cb.isEnabled = false
                 cb.setTextColor(if (t.done) cSub() else cText())
-                cb.setBackgroundColor(cCard())
-                cb.setPadding(dp(12), dp(12), dp(8), dp(12))
+                cb.background = rcolor(cCard(), 12)
+                cb.setPadding(dp(14), dp(12), dp(8), dp(12))
                 if (t.done) cb.paintFlags = cb.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
                 box.addView(cb, cardParams(6))
             }
@@ -568,7 +639,7 @@ class MainActivity : Activity() {
         return outer
     }
 
-    private fun binView(): android.view.View {
+    private fun binView(): View {
         val scroll = ScrollView(this)
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
@@ -595,8 +666,8 @@ class MainActivity : Activity() {
             val item = bin[index]
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
-            row.setBackgroundColor(cCard())
-            row.setPadding(dp(12), dp(10), dp(8), dp(10))
+            row.background = rcolor(cCard(), 16)
+            row.setPadding(dp(14), dp(10), dp(8), dp(10))
             row.layoutParams = cardParams(8)
             row.gravity = Gravity.CENTER_VERTICAL
 
@@ -615,12 +686,13 @@ class MainActivity : Activity() {
             col.addView(dv)
             row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-            val back = Button(this)
+            val back = TextView(this)
             back.text = "Вернуть"
-            back.textSize = 12f
-            back.isAllCaps = false
+            back.gravity = Gravity.CENTER
+            back.textSize = 13f
             back.setTextColor(Color.WHITE)
-            back.setBackgroundColor(cAccent())
+            back.background = ripple(cAccent(), 12)
+            back.setPadding(dp(12), dp(8), dp(12), dp(8))
             back.setOnClickListener {
                 val b = loadBin()
                 val restored = b[index]
@@ -630,15 +702,16 @@ class MainActivity : Activity() {
                 val tasks = loadDay(key)
                 tasks.add(Task(restored.second.text, false, restored.second.color))
                 saveDay(key, tasks)
-                setContentView(buildRoot())
+                show()
             }
+            press(back)
             row.addView(back)
             box.addView(row)
         }
         return scroll
     }
 
-    private fun settingsView(): android.view.View {
+    private fun settingsView(): View {
         val scroll = ScrollView(this)
         val box = LinearLayout(this)
         box.orientation = LinearLayout.VERTICAL
@@ -661,52 +734,64 @@ class MainActivity : Activity() {
 
         val trow = LinearLayout(this)
         trow.orientation = LinearLayout.HORIZONTAL
-        val darkB = Button(this)
+        val darkB = TextView(this)
         darkB.text = "Тёмная"
-        darkB.isAllCaps = false
-        if (darkTheme) { darkB.setBackgroundColor(cAccent()); darkB.setTextColor(Color.WHITE) }
-        else { darkB.setBackgroundColor(cCard()); darkB.setTextColor(cSub()) }
-        darkB.setOnClickListener { darkTheme = true; saveSettings(); setContentView(buildRoot()) }
-        val p1 = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        trow.addView(darkB, p1)
+        darkB.gravity = Gravity.CENTER
+        darkB.textSize = 14f
+        darkB.setPadding(0, dp(12), 0, dp(12))
+        darkB.setTextColor(if (darkTheme) Color.WHITE else cSub())
+        darkB.background = if (darkTheme) ripple(cAccent(), 20) else ripple(cCard(), 20)
+        darkB.setOnClickListener { darkTheme = true; saveSettings(); animate = true; show() }
+        press(darkB)
+        trow.addView(darkB, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        val lightB = Button(this)
+        val lightB = TextView(this)
         lightB.text = "Светлая"
-        lightB.isAllCaps = false
-        if (!darkTheme) { lightB.setBackgroundColor(cAccent()); lightB.setTextColor(Color.WHITE) }
-        else { lightB.setBackgroundColor(cCard()); lightB.setTextColor(cSub()) }
-        lightB.setOnClickListener { darkTheme = false; saveSettings(); setContentView(buildRoot()) }
+        lightB.gravity = Gravity.CENTER
+        lightB.textSize = 14f
+        lightB.setPadding(0, dp(12), 0, dp(12))
+        lightB.setTextColor(if (!darkTheme) Color.WHITE else cSub())
+        lightB.background = if (!darkTheme) ripple(cAccent(), 20) else ripple(cCard(), 20)
+        lightB.setOnClickListener { darkTheme = false; saveSettings(); animate = true; show() }
+        press(lightB)
         val p2 = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         p2.leftMargin = dp(8)
         trow.addView(lightB, p2)
         box.addView(trow)
 
+        val nRow = LinearLayout(this)
+        nRow.orientation = LinearLayout.VERTICAL
+        nRow.background = rcolor(cCard(), 16)
+        nRow.setPadding(dp(14), dp(12), dp(14), dp(12))
         val nCb = CheckBox(this)
         nCb.isChecked = notifyEnabled
-        nCb.text = "Уведомление, когда все задачи выполнены"
-        nCb.textSize = 15f
+        nCb.text = "Напоминание, пока есть невыполненные задачи"
+        nCb.textSize = 14f
         nCb.setTextColor(cText())
-        nCb.setPadding(0, dp(14), 0, 0)
         nCb.setOnCheckedChangeListener { _, checked ->
             notifyEnabled = checked
             saveSettings()
-            updateNotification()
+            updateReminder()
         }
-        box.addView(nCb)
+        nRow.addView(nCb)
+        box.addView(nRow, cardParams(14))
 
-        val clear = Button(this)
+        val clear = TextView(this)
         clear.text = "Очистить корзину"
-        clear.isAllCaps = false
+        clear.gravity = Gravity.CENTER
+        clear.textSize = 14f
         clear.setTextColor(cText())
-        clear.setBackgroundColor(cCard())
+        clear.background = ripple(cCard(), 14)
+        clear.setPadding(0, dp(12), 0, dp(12))
         clear.setOnClickListener {
             saveBin(ArrayList())
-            setContentView(buildRoot())
+            show()
         }
-        box.addView(clear, cardParams(16))
+        press(clear)
+        box.addView(clear, cardParams(14))
 
         val about = TextView(this)
-        about.text = "TopONE Трекер, версия 2.0"
+        about.text = "TopONE Трекер, версия 2.1"
         about.textSize = 12f
         about.setTextColor(cSub())
         about.setPadding(0, dp(16), 0, 0)
@@ -715,7 +800,7 @@ class MainActivity : Activity() {
         return scroll
     }
 
-    private fun updateNotification() {
+    private fun updateReminder() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
@@ -724,24 +809,26 @@ class MainActivity : Activity() {
         }
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(
-                NotificationChannel("done_ch", "Напоминания", NotificationManager.IMPORTANCE_DEFAULT))
+                NotificationChannel("reminder_ch", "Напоминания",
+                    NotificationManager.IMPORTANCE_DEFAULT))
         }
-        val tasks = loadDay(todayKey())
-        val allDone = tasks.isNotEmpty() && tasks.all { it.done }
-        if (allDone && notifyEnabled) {
+        val undone = loadDay(todayKey()).count { !it.done }
+        if (notifyEnabled && undone > 0) {
             val b = if (Build.VERSION.SDK_INT >= 26) {
-                Notification.Builder(this, "done_ch")
+                Notification.Builder(this, "reminder_ch")
             } else {
                 Notification.Builder(this)
             }
             b.setContentTitle("TopONE Трекер")
-                .setContentText("Все задачи на сегодня выполнены!")
+                .setContentText("Напоминание: осталось задач — $undone")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setAutoCancel(true)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
             nm.notify(1, b.build())
         } else {
             nm.cancel(1)
         }
     }
 }
+
 
