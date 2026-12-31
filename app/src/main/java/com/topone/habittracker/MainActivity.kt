@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -42,6 +43,7 @@ class MainActivity : Activity() {
         val id: String, val color: Int, val time: Long,
         val pinned: Boolean, val text: String
     )
+    private data class Task(val text: String, val done: Boolean, val color: Int)
 
     private val notePalette = intArrayOf(
         Color.parseColor("#E8B4B8"),
@@ -65,6 +67,10 @@ class MainActivity : Activity() {
         Color.parseColor("#FF8A65")
     )
 
+    private val MONTHS = arrayOf(
+        "январь", "февраль", "март", "апрель", "май", "июнь",
+        "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"
+    )
     private val MONTHS_G = arrayOf(
         "января", "февраля", "марта", "апреля", "мая", "июня",
         "июля", "августа", "сентября", "октября", "ноября", "декабря"
@@ -84,6 +90,7 @@ class MainActivity : Activity() {
     private var armedDelete: String? = null
     private var searchQ = ""
     private var searchColor = -1
+    private var selectedColor = 5
     private var viewYear = 2026
     private var viewMonth = 0
     private var themeIdx = 0
@@ -116,6 +123,8 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (screen == "note") {
             flushEditor()
+            draftTitle = ""
+            draftText = ""
             screen = "notes"
             show()
         } else if (screen == "day") {
@@ -200,6 +209,50 @@ class MainActivity : Activity() {
         prefs().edit().putString("marks_" + key, set.joinToString(";")).apply()
     }
 
+    private fun loadDay(key: String): ArrayList<Task> {
+        val list = ArrayList<Task>()
+        val saved = prefs().getString("day_" + key, "") ?: ""
+        for (line in saved.split("\n")) {
+            if (line.isEmpty()) continue
+            val parts = line.split("|", limit = 3)
+            if (parts.size == 3) {
+                list.add(Task(parts[2], parts[0] == "1", parts[1].toIntOrNull() ?: 5))
+            }
+        }
+        return list
+    }
+
+    private fun saveDay(key: String, list: List<Task>) {
+        val sb = StringBuilder()
+        for (t in list) {
+            sb.append(if (t.done) "1|" else "0|").append(t.color).append("|")
+                .append(t.text).append("\n")
+        }
+        prefs().edit().putString("day_" + key, sb.toString()).apply()
+    }
+
+    private fun loadBinTasks(): ArrayList<Pair<String, Task>> {
+        val list = ArrayList<Pair<String, Task>>()
+        val saved = prefs().getString("deleted", "") ?: ""
+        for (line in saved.split("\n")) {
+            if (line.isEmpty()) continue
+            val parts = line.split("|", limit = 3)
+            if (parts.size == 3) {
+                list.add(Pair(parts[0], Task(parts[2], false, parts[1].toIntOrNull() ?: 5)))
+            }
+        }
+        return list
+    }
+
+    private fun saveBinTasks(list: List<Pair<String, Task>>) {
+        val sb = StringBuilder()
+        for (item in list) {
+            sb.append(item.first).append("|").append(item.second.color).append("|")
+                .append(item.second.text).append("\n")
+        }
+        prefs().edit().putString("deleted", sb.toString()).apply()
+    }
+
     private fun loadNoteIds(): ArrayList<String> {
         val raw = prefs().getString("noteIds", "") ?: ""
         return ArrayList(raw.split(",").filter { it.isNotBlank() })
@@ -239,6 +292,9 @@ class MainActivity : Activity() {
     private fun todayKey(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
+    private fun keyOf(y: Int, m: Int, d: Int): String =
+        String.format(Locale.US, "%04d-%02d-%02d", y, m + 1, d)
+
     private fun parseKey(k: String): Date {
         val p = k.split("-")
         val c = Calendar.getInstance()
@@ -271,10 +327,10 @@ class MainActivity : Activity() {
 
     private fun streak(): Int {
         var n = 0
-        val cal = Calendar.getInstance()
+        val now = Calendar.getInstance()
         for (i in 0..3650) {
             val c = Calendar.getInstance()
-            c.timeInMillis = cal.timeInMillis
+            c.timeInMillis = now.timeInMillis
             c.add(Calendar.DAY_OF_YEAR, -i)
             val k = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
             val req = loadHabits().filter { requiredOn(it, k) }
@@ -497,8 +553,8 @@ class MainActivity : Activity() {
         col.setPadding(dp(12), 0, 0, 0)
         val first = n.text.split("\n")
         val title = TextView(this)
-        title.text = (if (first.isEmpty() || first[0].isBlank()) "Без названия" else first[0])
-            .take(60) + if (n.pinned) "  📌" else ""
+        title.text = ((if (first.isEmpty() || first[0].isBlank()) "Без названия" else first[0])
+            .take(60)) + if (n.pinned) "  📌" else ""
         title.textSize = 16f
         title.setTextColor(cText())
         title.setTypeface(Typeface.DEFAULT_BOLD)
@@ -655,13 +711,18 @@ class MainActivity : Activity() {
         head.addView(dots)
         outer.addView(head)
 
+        dots.setOnClickListener { noteMenuOpen = !noteMenuOpen; flushEditor(); show() }
+
         if (noteMenuOpen) {
             val menu = LinearLayout(this)
             menu.orientation = LinearLayout.VERTICAL
             menu.background = rcolor(cCard(), 18)
             menu.setPadding(dp(6), dp(4), dp(6), dp(4))
+            val pinnedNow = if (editingNote != null) {
+                loadNote(editingNote!!)?.pinned == true
+            } else false
             val actions = arrayOf(
-                "pin" to if (loadNote(editingNote ?: "")?.pinned == true) "📌 Открепить" else "📌 Закрепить",
+                "pin" to if (pinnedNow) "📌 Открепить" else "📌 Закрепить",
                 "arch" to "🗄 В архив",
                 "trash" to "🗑 В корзину"
             )
@@ -672,7 +733,7 @@ class MainActivity : Activity() {
                 mi.setTextColor(cText())
                 mi.setPadding(dp(12), dp(12), dp(12), dp(12))
                 mi.background = ripple(cCard(), 12)
-                mi.setOnClickListener { ev ->
+                mi.setOnClickListener {
                     flushEditor()
                     if (editingNote != null) {
                         val ids = loadNoteIds()
@@ -680,7 +741,6 @@ class MainActivity : Activity() {
                         if (note != null) {
                             if (a.first == "pin") {
                                 storeNote(note.id, note.color, !note.pinned, draftTitle, draftText)
-                                noteMenuOpen = false
                             } else if (a.first == "arch") {
                                 ids.remove(note.id)
                                 saveNoteIds(ids)
@@ -706,8 +766,6 @@ class MainActivity : Activity() {
             }
             outer.addView(menu, cardParams(8))
         }
-
-        dots.setOnClickListener { noteMenuOpen = !noteMenuOpen; flushEditor(); show() }
 
         val dotsRow = LinearLayout(this)
         dotsRow.orientation = LinearLayout.HORIZONTAL
@@ -766,6 +824,69 @@ class MainActivity : Activity() {
     private val autosave = Runnable { flushEditor() }
 
     // ---------- КАЛЕНДАРЬ ----------
+    private fun vLine(): View {
+        val v = View(this)
+        v.setBackgroundColor(cBg())
+        v.layoutParams = LinearLayout.LayoutParams(dp(1), ViewGroup.LayoutParams.MATCH_PARENT)
+        return v
+    }
+
+    private fun hLine(): View {
+        val v = View(this)
+        v.setBackgroundColor(cBg())
+        v.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        return v
+    }
+
+    private fun dayCell(num: Int, key: String, dim: Boolean, isToday: Boolean, habits: List<Habit>): LinearLayout {
+        val cellBox = LinearLayout(this)
+        cellBox.orientation = LinearLayout.VERTICAL
+        cellBox.gravity = Gravity.CENTER
+        if (isToday) cellBox.background = ripple(cAccent(), 12)
+        else cellBox.background = ripple(cCard(), 10)
+
+        val m = loadMarks(key)
+        var hasDots = false
+        for (h in habits) if (m.contains(h.id)) { hasDots = true; break }
+
+        val numV = TextView(this)
+        numV.text = num.toString()
+        numV.textSize = 13f
+        numV.gravity = Gravity.CENTER
+        numV.setTextColor(when {
+            isToday -> cAccT()
+            dim -> cSub()
+            hasDots -> cText()
+            else -> cText()
+        })
+        if (dim) numV.alpha = 0.45f
+        numV.setPadding(0, dp(6), 0, 0)
+        cellBox.addView(numV)
+
+        if (hasDots) {
+            val dts = LinearLayout(this)
+            dts.orientation = LinearLayout.HORIZONTAL
+            var shown = 0
+            for (h in habits) {
+                if (m.contains(h.id) && shown < 4) {
+                    val dot = View(this)
+                    dot.background = rcolor(habitColors[h.color], 2)
+                    val dpar = LinearLayout.LayoutParams(dp(6), dp(6))
+                    dpar.rightMargin = dp(2)
+                    dot.layoutParams = dpar
+                    dts.addView(dot)
+                    shown++
+                }
+            }
+            dts.setPadding(0, dp(5), 0, dp(4))
+            cellBox.addView(dts)
+        }
+
+        cellBox.setOnClickListener { openDay = key; screen = "day"; show() }
+        return cellBox
+    }
+
     private fun calendarView(): View {
         val outer = LinearLayout(this)
         outer.orientation = LinearLayout.VERTICAL
@@ -804,7 +925,7 @@ class MainActivity : Activity() {
                 rem.addView(t2)
             } else {
                 val t2 = TextView(this)
-                t2.text = "Всё выполнено — день закрыт 🌿"
+                t2.text = "Все привычки выполнены — день закрыт 🌿"
                 t2.textSize = 15f
                 t2.setTextColor(cText())
                 t2.setTypeface(Typeface.DEFAULT_BOLD)
@@ -830,7 +951,7 @@ class MainActivity : Activity() {
         todayCard.addView(tt)
         if (habits.isEmpty()) {
             val e = TextView(this)
-            e.text = "Привычек пока нет — добавь их во вкладке «Прочее»."
+            e.text = "Привычек пока нет — добавь их во вкладке «Прочее». А задачи добавляй тапом по любому дню ниже."
             e.textSize = 13f
             e.setTextColor(cSub())
             e.setPadding(0, dp(8), 0, 0)
@@ -851,9 +972,9 @@ class MainActivity : Activity() {
             circ.background = ripple(if (done) habitColors[h.color] else cDeep(), 26)
             circ.layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
             circ.setOnClickListener {
-                val m = loadMarks(todayKey())
-                if (m.contains(h.id)) m.remove(h.id) else m.add(h.id)
-                saveMarks(todayKey(), m)
+                val mk = loadMarks(todayKey())
+                if (mk.contains(h.id)) mk.remove(h.id) else mk.add(h.id)
+                saveMarks(todayKey(), mk)
                 updateReminder()
                 show()
             }
@@ -892,10 +1013,8 @@ class MainActivity : Activity() {
         press(prev)
         nav.addView(prev)
 
-        val mc = Calendar.getInstance()
-        mc.set(viewYear, viewMonth, 1, 12, 0, 0)
         val mTitle = TextView(this)
-        mTitle.text = MONTHS_G[mc.get(Calendar.MONTH)] + " " + viewYear
+        mTitle.text = MONTHS[viewMonth] + " " + viewYear
         mTitle.textSize = 16f
         mTitle.setTextColor(cText())
         mTitle.setTypeface(Typeface.DEFAULT_BOLD)
@@ -920,12 +1039,12 @@ class MainActivity : Activity() {
         monthCard.addView(nav)
 
         val wrow = LinearLayout(this)
-        for (w in WD) {
+        for (i in WD.indices) {
             val tv = TextView(this)
-            tv.text = w
+            tv.text = WD[i]
             tv.gravity = Gravity.CENTER
             tv.textSize = 11f
-            tv.setTextColor(cSub())
+            tv.setTextColor(if (i >= 5) cAccent() else cSub())
             tv.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             wrow.addView(tv)
         }
@@ -935,58 +1054,66 @@ class MainActivity : Activity() {
         first.set(viewYear, viewMonth, 1, 12, 0, 0)
         val offset = (first.get(Calendar.DAY_OF_WEEK) + 5) % 7
         val daysIn = first.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+        val pm = Calendar.getInstance()
+        pm.set(viewYear, viewMonth, 1, 12, 0, 0)
+        pm.add(Calendar.MONTH, -1)
+        val prevDays = pm.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+        val nm = Calendar.getInstance()
+        nm.set(viewYear, viewMonth, 1, 12, 0, 0)
+        nm.add(Calendar.MONTH, 1)
+        val nmY = nm.get(Calendar.YEAR)
+        val nmM = nm.get(Calendar.MONTH)
+        val pmY = pm.get(Calendar.YEAR)
+        val pmM = pm.get(Calendar.MONTH)
+
+        val total = offset + daysIn
+        val trail = (7 - total % 7) % 7
+        val cellsTotal = total + trail
+
         val tc = Calendar.getInstance()
         val todayY = tc.get(Calendar.YEAR)
         val todayM = tc.get(Calendar.MONTH)
         val todayD = tc.get(Calendar.DAY_OF_MONTH)
 
-        var cell = 0
+        var col = 0
         var row: LinearLayout? = null
-        for (d in 1..daysIn + offset) {
-            if (cell % 7 == 0) {
+        for (i in 0 until cellsTotal) {
+            if (col == 0) {
                 row = LinearLayout(this)
                 row.orientation = LinearLayout.HORIZONTAL
-                monthCard.addView(row, cardParams(2))
+            } else {
+                row!!.addView(vLine())
             }
-            val cellBox = LinearLayout(this)
-            cellBox.orientation = LinearLayout.VERTICAL
-            cellBox.gravity = Gravity.CENTER
-            val dayNum = d - offset + 1
-            if (dayNum >= 1) {
-                val k = String.format(
-                    Locale.US, "%04d-%02d-%02d", viewYear, viewMonth + 1, dayNum)
-                val isToday = viewYear == todayY && viewMonth == todayM && dayNum == todayD
-                if (isToday) cellBox.background = ripple(cAccent(), 12)
-                cellBox.setOnClickListener { openDay = k; screen = "day"; show() }
-                val num = TextView(this)
-                num.text = dayNum.toString()
-                num.textSize = 13f
-                num.gravity = Gravity.CENTER
-                num.setTextColor(if (isToday) cAccT() else cText())
-                num.setPadding(0, dp(4), 0, 0)
-                cellBox.addView(num)
-                val m = loadMarks(k)
-                if (m.isNotEmpty()) {
-                    val dts = LinearLayout(this)
-                    dts.orientation = LinearLayout.HORIZONTAL
-                    var shown = 0
-                    for (h in habits) {
-                        if (m.contains(h.id) && shown < 4) {
-                            val dot = View(this)
-                            dot.background = rcolor(habitColors[h.color], 2)
-                            dot.layoutParams = LinearLayout.LayoutParams(dp(6), dp(6))
-                            (dot.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(2)
-                            dts.addView(dot)
-                            shown++
-                        }
-                    }
-                    cellBox.addView(dts)
-                }
+
+            val dayNum = i - offset + 1
+            val k: String
+            val dim: Boolean
+            if (dayNum < 1) {
+                k = keyOf(pmY, pmM, prevDays + dayNum)
+                dim = true
+            } else if (dayNum > daysIn) {
+                k = keyOf(nmY, nmM, dayNum - daysIn)
+                dim = true
+            } else {
+                k = keyOf(viewYear, viewMonth, dayNum)
+                dim = false
             }
-            val p = LinearLayout.LayoutParams(0, dp(52), 1f)
-            p.setMargins(dp(1), dp(1), dp(1), dp(1))
-            row!!.addView(cellBox, p)
-            cell++
+            val isToday = !dim && viewYear == todayY && viewMonth == todayM && dayNum == todayD
+            row!!.addView(dayCell(
+                if (dayNum < 1) prevDays + dayNum
+                else if (dayNum > daysIn) dayNum - daysIn
+                else dayNum,
+                k, dim, isToday, habits),
+                LinearLayout.LayoutParams(0, dp(52), 1f))
+
+            col++
+            if (col == 7) {
+                monthCard.addView(row)
+                if (i < cellsTotal - 1) monthCard.addView(hLine())
+                col = 0
+            }
         }
         box.addView(monthCard, cardParams(12))
 
@@ -1012,9 +1139,9 @@ class MainActivity : Activity() {
             val k = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
             val req = habits.filter { requiredOn(it, k) }
             val pct = if (req.isEmpty()) 0 else {
-                val m = loadMarks(k)
+                val mk = loadMarks(k)
                 var dn = 0
-                for (h in req) if (m.contains(h.id)) dn++
+                for (h in req) if (mk.contains(h.id)) dn++
                 dn * 100 / req.size
             }
             val bar = View(this)
@@ -1046,12 +1173,12 @@ class MainActivity : Activity() {
             dot.background = rcolor(habitColors[h.color], 7)
             dot.layoutParams = LinearLayout.LayoutParams(dp(14), dp(14))
             row2.addView(dot)
-            val nm = TextView(this)
-            nm.text = " " + h.name
-            nm.textSize = 14f
-            nm.setTextColor(cText())
-            nm.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            row2.addView(nm)
+            val nmt = TextView(this)
+            nmt.text = " " + h.name
+            nmt.textSize = 14f
+            nmt.setTextColor(cText())
+            nmt.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            row2.addView(nmt)
             val pc = TextView(this)
             pc.text = (if (tt2 > 0) dn * 100 / tt2 else 0).toString() + "%"
             pc.textSize = 14f
@@ -1096,14 +1223,150 @@ class MainActivity : Activity() {
         outer.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val sub = TextView(this)
-        sub.text = "Отметь выполненные привычки — можно задним числом"
-        sub.textSize = 13f
-        sub.setTextColor(cSub())
-        box.addView(sub)
+        val tasks = loadDay(openDay)
+        var done = 0
+        for (t in tasks) if (t.done) done++
+
+        val counter = TextView(this)
+        counter.text = "Задачи — выполнено: $done из ${tasks.size}"
+        counter.textSize = 13f
+        counter.setTextColor(cSub())
+        box.addView(counter)
+
+        val input = EditText(this)
+        input.hint = "Новая задача на этот день"
+        input.setHintTextColor(cSub())
+        input.setTextColor(cText())
+        input.textSize = 16f
+        input.background = rcolor(cCard(), 14)
+        input.setPadding(dp(14), dp(13), dp(14), dp(13))
+        box.addView(input, cardParams(8))
+
+        val add = TextView(this)
+        add.text = "Добавить"
+        add.gravity = Gravity.CENTER
+        add.textSize = 15f
+        add.setTypeface(Typeface.DEFAULT_BOLD)
+        add.setTextColor(cAccT())
+        add.background = ripple(cAccent(), 14)
+        add.setPadding(0, dp(13), 0, dp(13))
+        add.setOnClickListener {
+            val text = input.text.toString().trim()
+                .replace("|", " ").replace("\n", " ")
+            if (text.isNotEmpty()) {
+                val list = loadDay(openDay)
+                list.add(Task(text, false, selectedColor))
+                saveDay(openDay, list)
+                updateReminder()
+                show()
+            }
+        }
+        press(add)
+        box.addView(add, cardParams(10))
+
+        val pt = TextView(this)
+        pt.text = "Цвет новой задачи"
+        pt.textSize = 13f
+        pt.setTextColor(cSub())
+        pt.setPadding(0, dp(12), 0, dp(6))
+        box.addView(pt)
+
+        val prow = LinearLayout(this)
+        prow.orientation = LinearLayout.HORIZONTAL
+        for (i in habitColors.indices) {
+            val dot = TextView(this)
+            dot.text = if (i == selectedColor) "✓" else ""
+            dot.gravity = Gravity.CENTER
+            dot.textSize = 13f
+            dot.setTextColor(Color.WHITE)
+            dot.background = ripple(habitColors[i], 15)
+            val p = LinearLayout.LayoutParams(dp(34), dp(34))
+            p.rightMargin = dp(7)
+            dot.layoutParams = p
+            dot.setOnClickListener { selectedColor = i; show() }
+            press(dot)
+            prow.addView(dot)
+        }
+        box.addView(prow, cardParams(2))
+
+        if (tasks.isEmpty()) {
+            val e = TextView(this)
+            e.text = "Задач на этот день пока нет"
+            e.textSize = 14f
+            e.setTextColor(cSub())
+            e.setPadding(0, dp(10), 0, 0)
+            box.addView(e)
+        }
+        for (index in tasks.indices) {
+            val t = tasks[index]
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.background = rcolor(cCard(), 16)
+            row.layoutParams = cardParams(8)
+
+            val stripe = View(this)
+            stripe.setBackgroundColor(habitColors[t.color])
+            stripe.layoutParams = LinearLayout.LayoutParams(dp(5), ViewGroup.LayoutParams.MATCH_PARENT)
+            row.addView(stripe)
+
+            val cb = CheckBox(this)
+            cb.isChecked = t.done
+            cb.text = t.text
+            cb.textSize = 15f
+            cb.setTextColor(if (t.done) cSub() else cText())
+            cb.setPadding(dp(10), dp(12), dp(8), dp(12))
+            if (t.done) cb.paintFlags = cb.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+            cb.setOnCheckedChangeListener { _, checked ->
+                val list = loadDay(openDay)
+                if (index < list.size) {
+                    list[index] = Task(t.text, checked, t.color)
+                    saveDay(openDay, list)
+                    updateReminder()
+                    show()
+                }
+            }
+            cb.setOnLongClickListener {
+                val list = loadDay(openDay)
+                if (index < list.size) {
+                    list.removeAt(index)
+                    saveDay(openDay, list)
+                    val bin = loadBinTasks()
+                    bin.add(Pair(openDay, Task(t.text, false, t.color)))
+                    saveBinTasks(bin)
+                    updateReminder()
+                    show()
+                }
+                true
+            }
+            row.addView(cb)
+            box.addView(row)
+        }
+
+        val hint = TextView(this)
+        hint.text = "Удерживай задачу, чтобы убрать её в корзину (Корзина — во вкладке «Прочее»)"
+        hint.textSize = 12f
+        hint.setTextColor(cSub())
+        hint.setPadding(0, dp(10), 0, dp(6))
+        box.addView(hint)
+
+        val lt = TextView(this)
+        lt.text = "Привычки этого дня"
+        lt.textSize = 17f
+        lt.setTextColor(cText())
+        lt.setTypeface(Typeface.DEFAULT_BOLD)
+        lt.setPadding(0, dp(16), 0, dp(4))
+        box.addView(lt)
 
         val habits = loadHabits()
         val marks = loadMarks(openDay)
+        if (habits.isEmpty()) {
+            val e = TextView(this)
+            e.text = "Привычек ещё нет — создай их во вкладке «Прочее»."
+            e.textSize = 14f
+            e.setTextColor(cSub())
+            e.setPadding(0, dp(6), 0, 0)
+            box.addView(e)
+        }
         for (h in habits) {
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
@@ -1124,21 +1387,13 @@ class MainActivity : Activity() {
             cb.setTextColor(cText())
             cb.setPadding(dp(12), dp(10), dp(8), dp(10))
             cb.setOnCheckedChangeListener { _, checked ->
-                val m = loadMarks(openDay)
-                if (checked) m.add(h.id) else m.remove(h.id)
-                saveMarks(openDay, m)
+                val mk = loadMarks(openDay)
+                if (checked) mk.add(h.id) else mk.remove(h.id)
+                saveMarks(openDay, mk)
                 updateReminder()
             }
             row.addView(cb)
             box.addView(row)
-        }
-        if (habits.isEmpty()) {
-            val e = TextView(this)
-            e.text = "Привычек ещё нет — создай их во вкладке «Прочее»."
-            e.textSize = 14f
-            e.setTextColor(cSub())
-            e.setPadding(0, dp(10), 0, 0)
-            box.addView(e)
         }
         return outer
     }
@@ -1174,16 +1429,17 @@ class MainActivity : Activity() {
         chips.addView(all)
         for (i in notePalette.indices) {
             val dot = View(this)
-            dot.background = ripple(notePalette[i], 15)
-            val p = LinearLayout.LayoutParams(dp(32), dp(32))
-            p.leftMargin = dp(10)
             if (searchColor == i) {
                 val sel = GradientDrawable()
                 sel.setColor(notePalette[i])
                 sel.cornerRadius = dp(15).toFloat()
                 sel.setStroke(dp(2), cText())
                 dot.background = sel
+            } else {
+                dot.background = ripple(notePalette[i], 15)
             }
+            val p = LinearLayout.LayoutParams(dp(32), dp(32))
+            p.leftMargin = dp(10)
             dot.layoutParams = p
             dot.contentDescription = "цвет " + (i + 1)
             chips.addView(dot)
@@ -1286,8 +1542,8 @@ class MainActivity : Activity() {
                 saveHabits(list)
                 val keys = prefs().all.keys.filter { it.startsWith("marks_") }
                 for (k in keys) {
-                    val m = loadMarks(k.substring(6))
-                    if (m.remove(h.id)) saveMarks(k.substring(6), m)
+                    val mk = loadMarks(k.substring(6))
+                    if (mk.remove(h.id)) saveMarks(k.substring(6), mk)
                 }
                 armedDelete = null
                 updateReminder()
@@ -1462,29 +1718,97 @@ class MainActivity : Activity() {
 
         val trashCard = softCard(16)
         val trT = TextView(this)
-        trT.text = "Корзина (" + loadIds("trashIds").size + ")"
+        trT.text = "Корзина"
         trT.textSize = 16f
         trT.setTextColor(cText())
         trT.setTypeface(Typeface.DEFAULT_BOLD)
         trashCard.addView(trT)
-        val tr = loadIds("trashIds")
-        if (tr.isEmpty()) {
+
+        val tasksBin = loadBinTasks()
+        val sb1 = TextView(this)
+        sb1.text = "Задачи (" + tasksBin.size + ")"
+        sb1.textSize = 13f
+        sb1.setTextColor(cSub())
+        sb1.setPadding(0, dp(10), 0, dp(2))
+        trashCard.addView(sb1)
+        if (tasksBin.isEmpty()) {
             val e = TextView(this)
-            e.text = "Пусто. Удалённые заметки будут лежать здесь вечно, пока сам не сотрёшь."
+            e.text = "Пусто"
             e.textSize = 13f
             e.setTextColor(cSub())
-            e.setPadding(0, dp(6), 0, 0)
             trashCard.addView(e)
         }
-        for (id in tr) {
+        for (index in tasksBin.indices) {
+            val item = tasksBin[index]
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(0, dp(8), 0, 0)
+            val stripe = View(this)
+            stripe.background = rcolor(habitColors[item.second.color], 3)
+            stripe.layoutParams = LinearLayout.LayoutParams(dp(5), dp(28))
+            row.addView(stripe)
+            val col = LinearLayout(this)
+            col.orientation = LinearLayout.VERTICAL
+            col.setPadding(dp(10), 0, 0, 0)
+            val tv = TextView(this)
+            tv.text = item.second.text.take(40)
+            tv.textSize = 14f
+            tv.setTextColor(cText())
+            col.addView(tv)
+            val dv = TextView(this)
+            dv.text = "было: " + fmtRu(item.first)
+            dv.textSize = 11f
+            dv.setTextColor(cSub())
+            col.addView(dv)
+            row.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val back = TextView(this)
+            back.text = "Вернуть"
+            back.textSize = 12f
+            back.gravity = Gravity.CENTER
+            back.setTextColor(cAccT())
+            back.background = ripple(cAccent(), 12)
+            back.setPadding(dp(12), dp(8), dp(12), dp(8))
+            back.setOnClickListener {
+                val b = loadBinTasks()
+                val restored = b[index]
+                b.removeAt(index)
+                saveBinTasks(b)
+                val list = loadDay(restored.first)
+                list.add(Task(restored.second.text, false, restored.second.color))
+                saveDay(restored.first, list)
+                updateReminder()
+                show()
+            }
+            press(back)
+            row.addView(back)
+            trashCard.addView(row)
+        }
+
+        val notesBin = loadIds("trashIds")
+        val sb2 = TextView(this)
+        sb2.text = "Записи (" + notesBin.size + ")"
+        sb2.textSize = 13f
+        sb2.setTextColor(cSub())
+        sb2.setPadding(0, dp(12), 0, dp(2))
+        trashCard.addView(sb2)
+        if (notesBin.isEmpty()) {
+            val e = TextView(this)
+            e.text = "Пусто. Удалённые заметки лежат здесь вечно, пока сам не сотрёшь."
+            e.textSize = 13f
+            e.setTextColor(cSub())
+            e.setPadding(0, dp(2), 0, 0)
+            trashCard.addView(e)
+        }
+        for (id in notesBin) {
             val n = loadNote(id) ?: continue
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
             row.gravity = Gravity.CENTER_VERTICAL
-            row.setPadding(0, dp(10), 0, 0)
+            row.setPadding(0, dp(8), 0, 0)
             val stripe = View(this)
             stripe.background = rcolor(notePalette[n.color], 3)
-            stripe.layoutParams = LinearLayout.LayoutParams(dp(5), dp(30))
+            stripe.layoutParams = LinearLayout.LayoutParams(dp(5), dp(28))
             row.addView(stripe)
             val tv = TextView(this)
             tv.text = " " + (n.text.split("\n")[0].ifBlank { "Без названия" }).take(40)
@@ -1532,7 +1856,7 @@ class MainActivity : Activity() {
         box.addView(trashCard, cardParams(12))
 
         val about = TextView(this)
-        about.text = "TopONE Трекер · версия 4.0 · данные хранятся на устройстве"
+        about.text = "TopONE Трекер · версия 4.1 · данные хранятся на устройстве"
         about.textSize = 12f
         about.setTextColor(cSub())
         about.gravity = Gravity.CENTER
@@ -1644,8 +1968,8 @@ class MainActivity : Activity() {
         save.background = ripple(cAccent(), 16)
         save.setPadding(0, dp(14), 0, dp(14))
         save.setOnClickListener {
-            val nm = name.text.toString().trim().replace("|", "/")
-            if (nm.isEmpty()) {
+            val nmText = name.text.toString().trim().replace("|", "/")
+            if (nmText.isEmpty()) {
                 screen = "more"
                 show()
                 return@setOnClickListener
@@ -1654,9 +1978,9 @@ class MainActivity : Activity() {
             val list = loadHabits()
             if (hb != null) {
                 val idx = list.indexOfFirst { it.id == hb.id }
-                if (idx >= 0) list[idx] = Habit(hb.id, nm, habitColorSel, habitFreqSel, tm)
+                if (idx >= 0) list[idx] = Habit(hb.id, nmText, habitColorSel, habitFreqSel, tm)
             } else {
-                list.add(Habit(System.currentTimeMillis().toString(), nm, habitColorSel, habitFreqSel, tm))
+                list.add(Habit(System.currentTimeMillis().toString(), nmText, habitColorSel, habitFreqSel, tm))
             }
             saveHabits(list)
             updateReminder()
@@ -1683,17 +2007,25 @@ class MainActivity : Activity() {
                     NotificationManager.IMPORTANCE_DEFAULT))
         }
         val key = todayKey()
-        val marks = loadMarks(key)
-        val undone = loadHabits().filter { requiredOn(it, key) && !marks.contains(it.id) }
-        if (notifyEnabled && undone.isNotEmpty()) {
+        val undoneTasks = loadDay(key).count { !it.done }
+        val undoneHabits = loadHabits().filter { requiredOn(it, key) && !loadMarks(key).contains(it.id) }
+        val hasSomething = undoneTasks > 0 || undoneHabits.isNotEmpty()
+        if (notifyEnabled && hasSomething) {
+            val text = when {
+                undoneTasks > 0 && undoneHabits.isNotEmpty() ->
+                    "Задач осталось: $undoneTasks · Привычек: " + undoneHabits.size
+                undoneTasks > 0 -> "Задач осталось: $undoneTasks"
+                else -> "Осталось: " + undoneHabits.take(2).joinToString(", ") {
+                    it.name + if (it.time.isNotEmpty()) " · " + it.time else ""
+                }
+            }
             val b = if (Build.VERSION.SDK_INT >= 26) {
                 Notification.Builder(this, "reminder_ch")
             } else {
                 Notification.Builder(this)
             }
-            val names = undone.take(3).joinToString(", ") { it.name }
             b.setContentTitle("TopONE Трекер")
-                .setContentText("Осталось: " + names + if (undone.size > 3) " и ещё " + (undone.size - 3) else "")
+                .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -1703,4 +2035,5 @@ class MainActivity : Activity() {
         }
     }
 }
+
 
