@@ -673,7 +673,6 @@ class MainActivity : Activity() {
                 mi.setPadding(dp(12), dp(12), dp(12), dp(12))
                 mi.background = ripple(cCard(), 12)
                 mi.setOnClickListener { ev ->
-                    ev.isConsumed = false
                     flushEditor()
                     if (editingNote != null) {
                         val ids = loadNoteIds()
@@ -1704,8 +1703,4 @@ class MainActivity : Activity() {
         }
     }
 }
-
-}
-
-о
 
