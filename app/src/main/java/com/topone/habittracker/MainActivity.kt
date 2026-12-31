@@ -2026,7 +2026,7 @@ class MainActivity : Activity() {
             }
             b.setContentTitle("TopONE Трекер")
                 .setContentText(text)
-                .setSmallIcon(.R.drawable.ic_stat_notify)
+                .setSmallIcon(R.drawable.ic_stat_notify)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
             nm.notify(1, b.build())
